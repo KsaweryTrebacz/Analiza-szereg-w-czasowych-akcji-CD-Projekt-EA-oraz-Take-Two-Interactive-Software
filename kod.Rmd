@@ -1,0 +1,570 @@
+---
+title: "Untitled"
+output: html_document
+date: "2026-01-12"
+---
+
+
+
+```{r}
+rm(list=ls())
+graphics.off()
+
+# Biblioteki wymagane do projektu
+library(quantmod)
+library(tseries)
+library(forecast)
+library(ggplot2)
+library(e1071) 
+
+# --- FUNKCJA Z ZAJĘĆ (2lab) ---
+GeneratorARMA <- function(n, alpha, theta, sigma){
+  epsilon <- rnorm(n, mean=0, sd=sigma)
+  p <- length(alpha)
+  q <- length(theta)
+  k <- max(p,q)
+  if(k == 0) k <- 1 # Zabezpieczenie
+  
+  x <- epsilon[1:k]
+  
+  for (t in (k+1):n) {
+    ar_part <- 0
+    if(!is.null(alpha) && length(alpha) > 0 && !is.na(alpha[1])) {
+      ar_part <- sum(alpha * x[t-seq(1,length(alpha))]) 
+    }
+    
+    ma_part <- 0
+    if(!is.null(theta) && length(theta) > 0 && !is.na(theta[1])) {
+      ma_part <- sum(theta * epsilon[t-seq(1, length(theta))])
+    }
+    
+    x[t] <- ar_part + epsilon[t] - ma_part
+  }
+  return(x)
+}
+```
+
+
+
+```{r}
+start_date <- "2020-01-01"
+end_date <- Sys.Date()
+
+getSymbols(c("CDR.WA", "EA", "TTWO"), src = "yahoo", from = start_date, to = end_date)
+
+# Lista z danymi (Szeregi czasowe cen zamknięcia)
+lista_spolek <- list(
+  "CD Projekt" = na.omit(Cl(CDR.WA)),
+  "Electronic Arts" = na.omit(Cl(EA)),
+  "Take-Two" = na.omit(Cl(TTWO))
+)
+```
+
+```{r}
+# Zakładam, że masz już wczytane dane dla jednej spółki, np. CD Projekt
+ceny <- as.numeric(lista_spolek[["Take-Two"]])
+t <- 1:length(ceny)
+
+# Budujemy dwa modele
+model_3 <- lm(ceny ~ t + I(t^2) + I(t^3))
+model_4 <- lm(ceny ~ t + I(t^2) + I(t^3) + I(t^4))
+model_5 <- lm(ceny ~ t + I(t^2) + I(t^3) + I(t^4) + I(t^5))
+model_6 <- lm(ceny ~ t + I(t^2) + I(t^3) + I(t^4) + I(t^5) + I(t^6))
+model_7 <- lm(ceny ~ t + I(t^2) + I(t^3) + I(t^4) + I(t^5) + I(t^6) + I(t^7))
+model_8 <- lm(ceny ~ t + I(t^2) + I(t^3) + I(t^4) + I(t^5) + I(t^6) + I(t^7) + I(t^8))
+
+
+
+
+# 2. Porównanie AIC (im mniej, tym lepiej)
+
+cat("AIC modelu 3:", AIC(model_3), "\n")
+cat("AIC modelu 4:", AIC(model_4), "\n")
+cat("AIC modelu 5:", AIC(model_5), "\n")
+cat("AIC modelu 6:", AIC(model_6), "\n")
+cat("AIC modelu 7:", AIC(model_7), "\n")
+cat("AIC modelu 8:", AIC(model_8), "\n")
+
+
+```
+
+
+
+```{r}
+# --- WYZNACZANIE RÓWNANIA TRENDU (Dedykowane stopnie wielomianu) ---
+
+cat("\n=== RÓWNANIA TRENDU (Dedykowane dla spółek) ===\n")
+
+for(nazwa in names(lista_spolek)) {
+  ceny <- as.numeric(lista_spolek[[nazwa]])
+  t <- 1:length(ceny) # Czas t (kolejne dni)
+  
+  # Zmienna na model
+  model_trendu <- NULL
+  
+  # --- LOGIKA WYBORU STOPNIA ---
+  if(nazwa == "Electronic Arts") {
+    
+    # === MODEL 6. STOPNIA (Dla EA) ===
+    cat("\nSpółka:", nazwa, "(Wielomian 6. stopnia)\n")
+    model_trendu <- lm(ceny ~ t + I(t^2) + I(t^3) + I(t^4) + I(t^5) + I(t^6))
+    wsp <- coef(model_trendu)
+    print(wsp)
+    
+    # Wypisanie równania dla 6. stopnia
+    cat("Równanie: Y =", 
+        round(wsp[1], 2), "+", 
+        round(wsp[2], 4), "* t +", 
+        format(wsp[3], scientific=TRUE, digits=3), "* t^2 +", 
+        format(wsp[4], scientific=TRUE, digits=3), "* t^3 +", 
+        format(wsp[5], scientific=TRUE, digits=3), "* t^4 +",
+        format(wsp[6], scientific=TRUE, digits=3), "* t^5 +",
+        format(wsp[7], scientific=TRUE, digits=3), "* t^6\n")
+    
+  } else {
+    
+    # === MODEL 4. STOPNIA (Dla CD Projekt i Take-Two) ===
+    cat("\nSpółka:", nazwa, "(Wielomian 4. stopnia)\n")
+    model_trendu <- lm(ceny ~ t + I(t^2) + I(t^3) + I(t^4))
+    wsp <- coef(model_trendu)
+    print(wsp)
+    
+    # Wypisanie równania dla 4. stopnia
+    cat("Równanie: Y =", 
+        round(wsp[1], 2), "+", 
+        round(wsp[2], 4), "* t +", 
+        format(wsp[3], scientific=TRUE, digits=3), "* t^2 +", 
+        format(wsp[4], scientific=TRUE, digits=3), "* t^3 +", 
+        format(wsp[5], scientific=TRUE, digits=3), "* t^4\n")
+  }
+  
+  # Ocena dopasowania (R-kwadrat)
+  cat("Dopasowanie (R^2):", summary(model_trendu)$r.squared, "\n")
+  cat("------------------------------------------------------\n")
+}
+```
+
+
+
+```{r trend, fig.width=6, fig.height=5, out.width="70%", fig.align="center"}
+# --- Analiza Trendu (Zapis do pliku - Modele Dedykowane) ---
+
+# 1. Przygotowanie folderu
+if(!dir.exists("wykresy_trendy")) {
+  dir.create("wykresy_trendy")
+}
+
+clean_filename <- function(name) {
+  gsub(" ", "_", name)
+}
+
+for(nazwa in names(lista_spolek)) {
+  ceny <- as.numeric(lista_spolek[[nazwa]])
+  t <- 1:length(ceny)
+  
+  # 2. DOBÓR ODPOWIEDNIEGO MODELU
+  # Zmienna 'mod' będzie przechowywać model, a 'opis' tekst do tytułu wykresu
+  mod <- NULL
+  opis_stopnia <- ""
+  
+  if(nazwa == "Electronic Arts") {
+    # Dla EA używamy wielomianu 6. stopnia (zgodnie z analizą AIC)
+    mod <- lm(ceny ~ t + I(t^2) + I(t^3) + I(t^4) + I(t^5) + I(t^6))
+    opis_stopnia <- "(Wielomian 6. stopnia)"
+  } else {
+    # Dla CD Projekt i Take-Two używamy wielomianu 4. stopnia
+    mod <- lm(ceny ~ t + I(t^2) + I(t^3) + I(t^4))
+    opis_stopnia <- "(Wielomian 4. stopnia)"
+  }
+  
+  # 3. Definiujemy nazwę pliku
+  plik_nazwa <- paste0("wykresy_trendy/trend_", clean_filename(nazwa), ".png")
+  
+  # 4. Otwieramy plik graficzny
+  png(filename = plik_nazwa, width = 600, height = 500)
+  
+  # --- Rysowanie ---
+  par(mfrow=c(1,1), mar = c(4, 4, 3, 1) + 0.1)
+  
+  plot(t, ceny, type="l", col="gray", lwd=1, 
+       main=paste("Trend:", nazwa, "\n", opis_stopnia), # Dodano info o stopniu w tytule
+       ylab="Cena", xlab="Czas (dni)")
+  
+  # Rysujemy czerwoną linię dopasowania z wybranego modelu
+  lines(t, fitted(mod), col="red", lwd=2)
+  
+  legend("topleft", c("Cena rynkowa", "Trend"), 
+         col=c("gray", "red"), lty=1, lwd=c(1,2), cex=0.8)
+  
+  # 5. Zamykamy plik
+  dev.off()
+  
+  cat("Zapisano wykres:", plik_nazwa, opis_stopnia, "\n")
+}
+```
+
+
+
+
+```{r sezonowosc_kruskal, fig.width=7, fig.height=5, out.width="80%", fig.align="center"}
+# --- WERYFIKACJA SEZONOWOŚCI: Test Kruskala-Wallisa ---
+
+# 1. Tworzymy folder na wykresy
+if(!dir.exists("wykresy_sezonowosc")) dir.create("wykresy_sezonowosc")
+
+# Funkcja czyszcząca nazwy plików
+clean_filename <- function(name) gsub(" ", "_", name)
+
+cat("\n=== WYNIKI TESTU KRUSKALA-WALLISA (Sezonowość miesięczna) ===\n")
+
+for(nazwa in names(lista_spolek)) {
+  # A. Przygotowanie danych
+  ceny <- lista_spolek[[nazwa]]
+  # Liczymy stopy zwrotu (bo sezonowość badamy na zyskach, a nie na cenach)
+  zwroty <- na.omit(diff(log(ceny))) 
+  
+  # Wyciągamy miesiące (01, 02... 12) z dat
+  miesiace <- factor(format(index(zwroty), "%m"))
+  
+  # B. Wykonanie testu
+  # H0: Średnie zwroty są takie same w każdym miesiącu (BRAK sezonowości)
+  # H1: W którymś miesiącu zwroty są inne (JEST sezonowość)
+  test_kw <- kruskal.test(as.numeric(zwroty) ~ miesiace)
+  
+  # C. Wypisanie wyników w konsoli
+  cat("\n------------------------------------------------\n")
+  cat("SPÓŁKA:", nazwa, "\n")
+  cat("p-value:", format(test_kw$p.value, scientific = TRUE, digits=4), "\n")
+  
+  # D. Rysowanie wykresu pudełkowego (Boxplot)
+  plik_nazwa <- paste0("wykresy_sezonowosc/sezonowosc_", clean_filename(nazwa), ".png")
+  png(plik_nazwa, width = 700, height = 500)
+  
+  par(mar=c(5, 5, 4, 2)) # Marginesy
+  
+  boxplot(as.numeric(zwroty) ~ miesiace,
+          main = paste("Rozkład zwrotów w miesiącach:", nazwa, "\n(Kruskal-Wallis p-value =", format(test_kw$p.value, digits=3), ")"),
+          xlab = "Miesiąc",
+          ylab = "Stopy zwrotu (Log-returns)",
+          col = "lightblue",
+          border = "darkblue",
+          outline = FALSE) # outline=FALSE ukrywa skrajne punkty odstające, żeby wykres był czytelny
+  
+  abline(h=0, col="red", lty=2, lwd=2) # Linia pozioma na 0% zysku
+  
+  dev.off()
+}
+cat("------------------------------------------------\n")
+```
+
+
+```{r diagnostyka_szumu, fig.width=7, fig.height=6, out.width="80%", fig.align="center"}
+# --- ZAAWANSOWANA DIAGNOSTYKA RESZT (Szumu) ---
+
+library(tseries) # Potrzebne do Runs Test
+
+if(!dir.exists("wykresy_reszty")) dir.create("wykresy_reszty")
+
+cat("\n=== DIAGNOSTYKA SKŁADNIKA LOSOWEGO ===\n")
+
+for(nazwa in names(lista_spolek)) {
+  # 1. Wyciągnięcie reszt z STL
+  ceny <- lista_spolek[[nazwa]]
+  ts_obj <- ts(as.numeric(ceny), frequency = 252)
+  fit_stl <- stl(ts_obj, s.window="periodic")
+  reszty <- fit_stl$time.series[, "remainder"]
+  
+  # Usuwamy ewentualne braki (dla bezpieczeństwa testów)
+  reszty <- na.omit(reszty)
+  
+  cat("\n------------------------------------------------\n")
+  cat("SPÓŁKA:", nazwa, "\n")
+  
+  # --- TEST 1: Ljung-Box (Najważniejszy dla ARIMA) ---
+  # H0: Brak autokorelacji (Biały szum) -> p > 0.05
+  # H1: Istnieje autokorelacja (Szum nie jest biały) -> p < 0.05
+  lb_test <- Box.test(reszty, lag = 20, type = "Ljung-Box")
+  
+  cat("[1] Test Ljung-Boxa (p-value):", format(lb_test$p.value, scientific=TRUE, digits=4), "\n")
+  
+  # --- TEST 2: Runs Test (Wald-Wolfowitz) ---
+  # H0: Reszty są losowe (niezależne)
+  # Konwertujemy na czynnik (powyżej/poniżej zera)
+  reszty_factor <- factor(ifelse(reszty > 0, "Poz", "Neg"))
+  runs_test <- runs.test(reszty_factor)
+  
+  cat("[2] Test Serii (Runs Test) p-value:", format(runs_test$p.value, scientific=TRUE, digits=4), "\n")
+  
+  # --- Rysowanie wykresów diagnostycznych ---
+  plik_nazwa <- paste0("wykresy_reszty/diag_", clean_filename(nazwa), ".png")
+  png(plik_nazwa, width = 700, height = 600)
+  
+  par(mfrow=c(2,1), mar=c(4, 4, 3, 1))
+  
+  # Wykres A: Przebieg reszt
+  plot(reszty, main=paste("Reszty po usunięciu trendu:", nazwa),
+       ylab="Odchylenie", col="darkgray", type="l")
+  abline(h=0, col="red", lty=2)
+  
+  # Wykres B: Funkcja Autokorelacji (ACF)
+  # To wizualizacja tego, co liczy Ljung-Box
+  acf(reszty, main="Korelogram (ACF) reszt", lag.max=30, col="blue", lwd=2)
+  
+  dev.off()
+}
+cat("------------------------------------------------\n")
+```
+
+
+```{r modelowanie_arima, fig.width=7, fig.height=5, out.width="80%", fig.align="center"}
+# --- MODELOWANIE RESZT (ARIMA) ---
+
+library(forecast)
+library(tseries) # Do testu ADF
+
+if(!dir.exists("wykresy_arima")) dir.create("wykresy_arima")
+
+# Funkcja do nazw plików
+clean_filename <- function(name) gsub(" ", "_", name)
+
+cat("\n=== DOBÓR MODELU ARIMA DLA RESZT ===\n")
+
+for(nazwa in names(lista_spolek)) {
+  # 1. Przygotowanie reszt (tak jak w poprzednim kroku)
+  ceny <- lista_spolek[[nazwa]]
+  ts_obj <- ts(as.numeric(ceny), frequency = 252)
+  fit_stl <- stl(ts_obj, s.window="periodic")
+  reszty <- fit_stl$time.series[, "remainder"]
+  
+  # 2. Test stacjonarności (ADF) - Wymóg dla ARIMA
+  # H0: Szereg niestacjonarny (zły)
+  # H1: Szereg stacjonarny (dobry)
+  test_adf <- adf.test(reszty)
+  
+  cat("\n------------------------------------------------\n")
+  cat("SPÓŁKA:", nazwa, "\n")
+  cat("Test ADF p-value:", test_adf$p.value, "\n")
+  
+  
+  # 3. Automatyczny dobór modelu ARIMA
+  # seasonal = FALSE, bo test Kruskala-Wallisa odrzucił sezonowość
+  model_arima <- auto.arima(reszty, seasonal = FALSE, trace = FALSE)
+  
+  # Wyświetlenie parametrów (p,d,q)
+  cat("\nWybrany model:", as.character(model_arima), "\n")
+  print(model_arima) # Pokazuje współczynniki (ar1, ma1 itp.)
+  
+  # 4. Prognoza reszt na 10 dni do przodu (żeby zobaczyć jak model działa)
+  prognoza <- forecast(model_arima, h = 30) # Prognoza na 30 dni
+  
+  # 5. Rysowanie wykresu
+  plik_nazwa <- paste0("wykresy_arima/arima_", clean_filename(nazwa), ".png")
+  png(plik_nazwa, width = 700, height = 500)
+  
+  # Rysujemy prognozę
+  plot(prognoza, 
+       main = paste("Model ARIMA dla reszt:", nazwa, "\n", as.character(model_arima)),
+       ylab = "Reszty (Odchylenie od trendu)",
+       xlab = "Czas (Dni sesyjne)",
+       col = "darkgray", fcol = "red") # fcol to kolor prognozy
+  
+  # Dodajemy linię zero
+  abline(h=0, col="blue", lty=2)
+  
+  dev.off()
+  }
+cat("------------------------------------------------\n")
+```
+
+
+```{r testy_bp_gq, fig.width=7, fig.height=5, out.width="80%", fig.align="center"}
+# --- ALTERNATYWNA WERYFIKACJA HOMOSKEDASTYCZNOŚCI ---
+# Wykorzystujemy testy: Breuscha-Pagana oraz Goldfelda-Quandta
+
+if(!require(lmtest)) install.packages("lmtest")
+if(!require(forecast)) install.packages("forecast")
+
+library(lmtest)
+library(forecast)
+
+if(!dir.exists("wykresy_arch")) dir.create("wykresy_arch")
+clean_filename <- function(name) gsub(" ", "_", name)
+
+cat("\n=== DIAGNOSTYKA HOMOSKEDASTYCZNOŚCI (BP i GQ) ===\n")
+
+for(nazwa in names(lista_spolek)) {
+  # 1. Odtwarzamy ścieżkę (Dane -> STL -> ARIMA -> Reszty)
+  ceny <- lista_spolek[[nazwa]]
+  ts_obj <- ts(as.numeric(ceny), frequency = 252)
+  
+  # Dekompozycja i pobranie reszt
+  fit_stl <- stl(ts_obj, s.window="periodic")
+  reszty_stl <- fit_stl$time.series[, "remainder"]
+  
+  # Model ARIMA
+  fit_arima <- auto.arima(reszty_stl, seasonal = FALSE, trace = FALSE)
+  reszty_arima <- residuals(fit_arima)
+  
+  # Tworzymy zmienną czasową (t) potrzebną do testów
+  t <- 1:length(reszty_arima)
+  
+  # Budujemy pomocniczy model liniowy (Reszty ~ Czas)
+  # Jest to wymagane, aby funkcje bptest i gqtest miały co testować
+  model_pomocniczy <- lm(reszty_arima ~ t)
+
+  cat("\n------------------------------------------------\n")
+  cat("SPÓŁKA:", nazwa, "\n")
+  
+  # --- TEST 1: Breusch-Pagan ---
+  # H0: Homoskedastyczność (Wariancja jest stała)
+  # H1: Heteroskedastyczność (Wariancja zależy od czasu)
+  test_bp <- bptest(model_pomocniczy)
+  
+  cat("[1] Test Breuscha-Pagana p-value:", format(test_bp$p.value, scientific=TRUE, digits=4), "\n")
+
+  # --- TEST 2: Goldfeld-Quandt ---
+  # Porównuje wariancję na początku i na końcu próby (wyrzuca środek)
+  # fraction = 0.2 (wyrzucamy środkowe 20% obserwacji)
+  test_gq <- gqtest(model_pomocniczy, fraction = 0.2, alternative = "two.sided")
+  
+  cat("[2] Test Goldfelda-Quandta p-value:", format(test_gq$p.value, scientific=TRUE, digits=4), "\n")
+  
+
+  # --- RYSOWANIE ---
+  # Wykres kwadratów reszt (wizualna ocena zmienności)
+  plik_nazwa <- paste0("wykresy_arch/zmiennosc_", clean_filename(nazwa), ".png")
+  png(plik_nazwa, width = 700, height = 400)
+  
+  par(mar=c(4, 4, 3, 1))
+  plot(reszty_arima^2, type="h", col="darkblue",
+       main = paste("Kwadraty reszt ARIMA (Wizualizacja zmienności):", nazwa),
+       ylab = "Reszty^2", xlab = "Czas (Dni)")
+  abline(h=mean(reszty_arima^2), col="red", lty=2, lwd=2) # Średnia wariancja
+  
+  dev.off()
+  cat("Zapisano wykres:", plik_nazwa, "\n")
+}
+cat("------------------------------------------------\n")
+```
+
+
+
+```{r garch_cd_projekt_raw, fig.width=7, fig.height=5, out.width="80%", fig.align="center"}
+graphics.off()
+library(rugarch)
+library(forecast)
+
+if(!dir.exists("wykresy_garch")) dir.create("wykresy_garch")
+
+# --- DANE I PRZETWARZANIE ---
+ceny <- lista_spolek[["CD Projekt"]]
+ts_obj <- ts(as.numeric(ceny), frequency = 252)
+
+# Dekompozycja STL
+fit_stl <- stl(ts_obj, s.window="periodic")
+reszty <- fit_stl$time.series[, "remainder"]
+
+# --- MODELOWANIE ---
+# 1. Pobranie rzędów p,q z ARIMA
+fit_arima <- auto.arima(reszty, seasonal = FALSE, trace = FALSE)
+ord_p <- fit_arima$arma[1]
+ord_q <- fit_arima$arma[2]
+
+# 2. Specyfikacja GARCH(1,1)
+spec <- ugarchspec(
+  variance.model = list(model = "sGARCH", garchOrder = c(1, 1)),
+  mean.model = list(armaOrder = c(ord_p, ord_q), include.mean = TRUE),
+  distribution.model = "norm"
+)
+
+# 3. Estymacja
+fit_garch <- ugarchfit(spec = spec, data = reszty, solver = "hybrid")
+
+# --- WYNIKI I WYKRES ---
+if(convergence(fit_garch) == 0) {
+  # Wypisanie samych współczynników
+  print(coef(fit_garch))
+  
+  # Zapis wykresu
+  png("wykresy_garch/garch_cd_projekt_raw.png", width = 800, height = 500)
+  
+  # Konwersja na ts dla poprawnego działania grid()
+  sigma_ts <- ts(as.numeric(sigma(fit_garch)), frequency = 252)
+  
+  par(mar=c(4, 4, 2, 1))
+  plot(sigma_ts, type="l", col="darkred", lwd=1,
+       main = "CD Projekt: Conditional Volatility (GARCH)",
+       ylab = "Sigma", xlab = "Time")
+  grid()
+  
+  dev.off()
+} else {
+  print("Błąd: Brak zbieżności modelu.")
+}
+```
+
+
+
+```{r garch_taketwo_raw, fig.width=7, fig.height=5, out.width="80%", fig.align="center"}
+graphics.off()
+library(rugarch)
+library(forecast)
+
+if(!dir.exists("wykresy_garch")) dir.create("wykresy_garch")
+
+# --- DANE (Take-Two) ---
+ceny <- lista_spolek[["Take-Two"]]
+ts_obj <- ts(as.numeric(ceny), frequency = 252)
+
+# Dekompozycja STL
+fit_stl <- stl(ts_obj, s.window="periodic")
+reszty <- fit_stl$time.series[, "remainder"]
+
+# --- MODELOWANIE ---
+# 1. Pobranie rzędów p,q z ARIMA
+fit_arima <- auto.arima(reszty, seasonal = FALSE, trace = FALSE)
+ord_p <- fit_arima$arma[1]
+ord_q <- fit_arima$arma[2]
+
+# 2. Specyfikacja GARCH(1,1)
+spec <- ugarchspec(
+  variance.model = list(model = "sGARCH", garchOrder = c(1, 1)),
+  mean.model = list(armaOrder = c(ord_p, ord_q), include.mean = TRUE),
+  distribution.model = "norm"
+)
+
+# 3. Estymacja
+fit_garch <- ugarchfit(spec = spec, data = reszty, solver = "hybrid")
+
+# --- WYNIKI I WYKRES ---
+if(convergence(fit_garch) == 0) {
+  # Wypisanie samych współczynników
+  print(coef(fit_garch))
+  
+  # Zapis wykresu
+  png("wykresy_garch/garch_taketwo_raw.png", width = 800, height = 500)
+  
+  # Konwersja na ts dla poprawnego działania grid()
+  sigma_ts <- ts(as.numeric(sigma(fit_garch)), frequency = 252)
+  
+  par(mar=c(4, 4, 2, 1))
+  plot(sigma_ts, type="l", col="darkblue", lwd=1,
+       main = "Take-Two: Conditional Volatility (GARCH)",
+       ylab = "Sigma", xlab = "Time")
+  grid()
+  
+  dev.off()
+  } else {
+  print("Błąd: Brak zbieżności modelu.")
+}
+```
+
+
+
+
+
+
+
+
+
+
